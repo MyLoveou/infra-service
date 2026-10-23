@@ -6,10 +6,11 @@ import uuid
 from collections import deque
 
 from fastapi.responses import JSONResponse
-from infra.core.errors import Code, fail
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+
+from infra.core.errors import Code, fail
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):

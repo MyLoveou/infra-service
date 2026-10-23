@@ -5,6 +5,7 @@ import re
 from abc import ABC, abstractmethod
 
 import httpx
+
 from infra.pools.proxy_pool import Proxy
 
 _IP_PORT_RE = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5})")

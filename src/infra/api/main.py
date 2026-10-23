@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from infra import __version__
 from infra.api.deps import settings, verify_api_key
 from infra.api.middleware import BodySizeLimitMiddleware, RateLimitMiddleware, RequestIdMiddleware
@@ -38,7 +40,6 @@ from infra.platforms.qidian.api import QidianAdapter
 from infra.pools.cookie_pool import Cookie
 from infra.pools.registry import build, names
 from infra.storage.redis_client import async_client
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = get_logger("infra")
 

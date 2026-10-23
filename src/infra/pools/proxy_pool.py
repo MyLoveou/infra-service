@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import httpx
+
 from infra.pools.redis import RedisPool
 
 if TYPE_CHECKING:

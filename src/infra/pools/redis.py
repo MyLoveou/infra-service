@@ -7,9 +7,10 @@ import uuid
 from dataclasses import asdict
 from typing import Any
 
+from redis.asyncio import Redis
+
 from infra.core.errors import InvalidParamsError, ResourceNotFoundError
 from infra.pools.base import ResourcePool, T
-from redis.asyncio import Redis
 
 _ADD_SCRIPT = """
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])

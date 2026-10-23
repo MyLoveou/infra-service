@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 
 from fastapi import Header
+
 from infra.core.config import Settings
 from infra.core.errors import UnauthorizedError
 

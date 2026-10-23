@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from redis.asyncio import Redis
+
 from infra.core.config import Settings
 from infra.pools.base import ResourcePool
 from infra.pools.cookie_pool import CookiePool
@@ -8,7 +10,6 @@ from infra.pools.proxy_pool import ProxyPool
 from infra.pools.proxy_source import PaidProxySource
 from infra.pools.proxy_tester import ProxyTester
 from infra.pools.token_pool import TokenPool
-from redis.asyncio import Redis
 
 _REGISTRY: dict[str, type[ResourcePool]] = {}
 
