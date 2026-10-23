@@ -17,11 +17,11 @@ class ResourcePool(ABC, Generic[T]):
         """借出资源。"""
 
     @abstractmethod
-    async def release(self, key: str) -> None:
+    async def release(self, key: str, lease_id: str = "") -> None:
         """归还资源（标记可用）。"""
 
     @abstractmethod
-    async def invalidate(self, key: str) -> None:
+    async def invalidate(self, key: str, lease_id: str = "") -> None:
         """报废资源（从池中剔除）。"""
 
     @abstractmethod
@@ -31,3 +31,11 @@ class ResourcePool(ABC, Generic[T]):
     @abstractmethod
     async def stats(self) -> dict[str, Any]:
         """池状态。"""
+
+    async def reap_expired(self, limit: int = 100) -> int:
+        """回收过期租约，返回回收数量。"""
+        return 0
+
+    def is_usable(self, resource: T) -> bool:
+        """资源是否仍可发放。"""
+        return True

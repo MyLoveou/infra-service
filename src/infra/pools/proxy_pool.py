@@ -18,6 +18,7 @@ class Proxy:
     scheme: str = "http"
     key: str = ""
     area: str | None = None
+    lease_id: str = ""
 
     @classmethod
     def make(cls, host: str, port: int, scheme: str = "http", area: str | None = None) -> Proxy:
@@ -30,8 +31,14 @@ class ProxyPool(RedisPool[Proxy]):
     name = "proxy"
     resource_type = Proxy
 
-    def __init__(self, redis, sources: list[ProxySource] | None = None, tester: ProxyTester | None = None) -> None:
-        super().__init__(redis)
+    def __init__(
+        self,
+        redis,
+        sources: list[ProxySource] | None = None,
+        tester: ProxyTester | None = None,
+        lease_ttl: int = 60,
+    ) -> None:
+        super().__init__(redis, lease_ttl=lease_ttl)
         self._sources = sources or []
         self._tester = tester
 
@@ -60,6 +67,6 @@ class ProxyPool(RedisPool[Proxy]):
                     seen.add(proxy.key)
                     if self._tester and not await self._tester.test(proxy):
                         continue
-                    await self.add(proxy)
-                    added += 1
+                    if await self.add(proxy):
+                        added += 1
         return added

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,10 +18,11 @@ class Token:
     value: str
     key: str = ""
     expires_at: float | None = None
+    lease_id: str = ""
 
     @classmethod
     def make(cls, kind: str, value: str, expires_at: float | None = None) -> Token:
-        key = f"{kind}:{hashlib.sha1(value.encode()).hexdigest()[:8]}"
+        key = f"{kind}:{hashlib.sha256(value.encode()).hexdigest()[:16]}"
         return cls(kind=kind, value=value, key=key, expires_at=expires_at)
 
 
@@ -34,12 +36,15 @@ class TokenPool(RedisPool[Token]):
     def matches(self, resource: Token, filters: dict[str, Any]) -> bool:
         return "kind" not in filters or resource.kind == filters["kind"]
 
+    def is_usable(self, resource: Token) -> bool:
+        return resource.expires_at is None or resource.expires_at > time.time()
+
     async def replenish(self, count: int = 10) -> int:
         added = 0
         for _ in range(count):
             token = Token.make("msToken_false", _gen_false_ms_token())
-            await self.add(token)
-            added += 1
+            if await self.add(token):
+                added += 1
         return added
 
 

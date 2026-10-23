@@ -23,15 +23,17 @@ for _cls in (TokenPool, CookiePool, DevicePool, ProxyPool):
 
 
 def build(redis: Redis, settings: Settings | None = None) -> dict[str, ResourcePool]:
-    cfg = (settings or Settings()).proxy
+    current = settings or Settings()
+    cfg = current.proxy
+    lease_ttl = current.service.lease_ttl
     sources = [PaidProxySource(cfg.source_url)] if cfg.source_url else []
     tester = ProxyTester(cfg.test_url, cfg.test_timeout) if sources else None
     pools: dict[str, ResourcePool] = {}
     for name, cls in _REGISTRY.items():
         if cls is ProxyPool:
-            pools[name] = cls(redis, sources=sources, tester=tester)
+            pools[name] = cls(redis, sources=sources, tester=tester, lease_ttl=lease_ttl)
         else:
-            pools[name] = cls(redis)
+            pools[name] = cls(redis, lease_ttl=lease_ttl)
     return pools
 
 

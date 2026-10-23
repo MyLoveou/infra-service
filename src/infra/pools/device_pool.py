@@ -14,6 +14,7 @@ class Device:
     device_id: str
     key: str = ""
     extra: dict | None = None
+    lease_id: str = ""
 
     @classmethod
     def make(cls, device_id: str, extra: dict | None = None) -> Device:
@@ -34,6 +35,6 @@ class DevicePool(RedisPool[Device]):
         added = 0
         for _ in range(count):
             device = Device.make(str(_rng.randint(10**18, 10**19 - 1)))
-            await self.add(device)
-            added += 1
+            if await self.add(device):
+                added += 1
         return added

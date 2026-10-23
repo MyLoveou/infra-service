@@ -4,11 +4,15 @@ import asyncio
 import contextlib
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from functools import lru_cache
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from infra import __version__
 from infra.api.deps import settings, verify_api_key
+from infra.api.middleware import BodySizeLimitMiddleware, RateLimitMiddleware, RequestIdMiddleware
 from infra.api.schemas import (
     AcquireRequest,
     CiweimaoLoginRequest,
@@ -16,7 +20,14 @@ from infra.api.schemas import (
     KeyRequest,
     TokenGenerateRequest,
 )
-from infra.core.errors import InfraError, InvalidParamsError, PoolExhaustedError, ok
+from infra.core.errors import (
+    Code,
+    InfraError,
+    InvalidParamsError,
+    PoolExhaustedError,
+    fail,
+    ok,
+)
 from infra.core.logging import get_logger
 from infra.platforms.ciweimao.api import CiweimaoAdapter
 from infra.platforms.douyin.tokens import DouyinAdapter
@@ -27,6 +38,7 @@ from infra.platforms.qidian.api import QidianAdapter
 from infra.pools.cookie_pool import Cookie
 from infra.pools.registry import build, names
 from infra.storage.redis_client import async_client
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = get_logger("infra")
 
@@ -41,10 +53,14 @@ novels = Novels({"fanqie": fanqie, "qidian": qidian, "ciweimao": ciweimao, "pixi
 
 
 async def _replenish_worker() -> None:
-    interval = settings.service.replenish_interval
+    interval = max(1, settings.service.replenish_interval)
     target = settings.service.replenish_target
     while True:
         for name, pool in pools.items():
+            try:
+                await pool.reap_expired()
+            except Exception as exc:
+                logger.error("pool %s lease reaper failed: %s", name, exc)
             if not pool.replenishable:
                 continue
             try:
@@ -61,19 +77,53 @@ async def _replenish_worker() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(_replenish_worker())
-    if settings.ciweimao.username and settings.ciweimao.password:
+    try:
         try:
-            await ciweimao.login(settings.ciweimao.username, settings.ciweimao.password)
-            logger.info("ciweimao login ok")
+            await redis.ping()
+            logger.info("redis ready")
         except Exception as exc:
-            logger.error("ciweimao login failed: %s", exc)
-    yield
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
+            logger.warning("redis not ready at startup: %s", exc)
+        if not settings.service.api_key and settings.service.host not in {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        }:
+            logger.warning("API key is empty while binding a non-loopback host")
+        if settings.ciweimao.username and settings.ciweimao.password:
+            try:
+                await ciweimao.login(settings.ciweimao.username, settings.ciweimao.password)
+                logger.info("ciweimao login ok")
+            except Exception as exc:
+                logger.error("ciweimao login failed: %s", exc)
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        for adapter in (fanqie, douyin, qidian, ciweimao, pixiv):
+            with contextlib.suppress(Exception):
+                await adapter.aclose()
+        with contextlib.suppress(Exception):
+            await redis.aclose()
 
 
 app = FastAPI(title="infra", version=__version__, lifespan=lifespan)
+app.add_middleware(
+    RateLimitMiddleware,
+    limit_per_minute=settings.service.rate_limit_per_minute,
+)
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_bytes=settings.service.max_body_bytes,
+)
+app.add_middleware(RequestIdMiddleware)
+if settings.service.cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.service.cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 api = APIRouter(prefix="/api/v1", dependencies=[Depends(verify_api_key)])
 
@@ -112,7 +162,7 @@ async def release(pool: str, body: KeyRequest):
     target = pools.get(pool)
     if target is None:
         raise InvalidParamsError(f"unknown pool: {pool}")
-    await target.release(body.key)
+    await target.release(body.key, body.lease_id or "")
     return ok()
 
 
@@ -121,7 +171,7 @@ async def invalidate(pool: str, body: KeyRequest):
     target = pools.get(pool)
     if target is None:
         raise InvalidParamsError(f"unknown pool: {pool}")
-    await target.invalidate(body.key)
+    await target.invalidate(body.key, body.lease_id or "")
     return ok()
 
 
@@ -150,7 +200,11 @@ async def cookie_ingest(body: CookieIngestRequest):
 
 
 @api.get("/fanqie/search")
-async def fanqie_search(q: str, page_index: int = 0, page_count: int = 10):
+async def fanqie_search(
+    q: str = Query(min_length=1, max_length=200),
+    page_index: int = Query(default=0, ge=0),
+    page_count: int = Query(default=10, ge=1, le=50),
+):
     items = await fanqie.search(q, page_index, page_count)
     return ok({"items": items, "page_index": page_index, "has_more": len(items) >= page_count})
 
@@ -171,7 +225,11 @@ async def fanqie_rank():
 
 
 @api.get("/qidian/search")
-async def qidian_search(q: str, page_index: int = 0, page_count: int = 10):
+async def qidian_search(
+    q: str = Query(min_length=1, max_length=200),
+    page_index: int = Query(default=0, ge=0),
+    page_count: int = Query(default=10, ge=1, le=50),
+):
     items = await qidian.search(q, page_index, page_count)
     return ok({"items": items, "page_index": page_index, "has_more": len(items) >= page_count})
 
@@ -187,7 +245,10 @@ async def qidian_catalog(book_id: str):
 
 
 @api.get("/qidian/rank")
-async def qidian_rank(rank_type: str = "", page: int = 1):
+async def qidian_rank(
+    rank_type: str = Query(default="", max_length=32),
+    page: int = Query(default=1, ge=1),
+):
     return ok({"items": await qidian.rank(rank_type, page)})
 
 
@@ -213,7 +274,10 @@ async def ciweimao_login(body: CiweimaoLoginRequest):
 
 
 @api.get("/ciweimao/search")
-async def ciweimao_search(q: str, page: int = 1):
+async def ciweimao_search(
+    q: str = Query(min_length=1, max_length=200),
+    page: int = Query(default=1, ge=1),
+):
     return ok({"items": await ciweimao.search(q, page)})
 
 
@@ -223,12 +287,18 @@ async def ciweimao_catalog_api(book_id: str):
 
 
 @api.get("/pixiv/search/novels")
-async def pixiv_search_novels(q: str, page: int = 1):
+async def pixiv_search_novels(
+    q: str = Query(min_length=1, max_length=200),
+    page: int = Query(default=1, ge=1),
+):
     return ok({"items": await pixiv.search_novels(q, page)})
 
 
 @api.get("/pixiv/search/artworks")
-async def pixiv_search_artworks(q: str, page: int = 1):
+async def pixiv_search_artworks(
+    q: str = Query(min_length=1, max_length=200),
+    page: int = Query(default=1, ge=1),
+):
     return ok({"items": await pixiv.search_artworks(q, page)})
 
 
@@ -249,8 +319,8 @@ async def novels_platforms():
 
 @api.get("/novels/search")
 async def novels_search(
-    q: str,
-    platform: str | None = None,
+    q: str = Query(min_length=1, max_length=200),
+    platform: str | None = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=50),
 ):
@@ -274,7 +344,11 @@ async def novels_chapter(platform: str, chapter_id: str, book_id: str = ""):
 
 
 @api.get("/novels/{platform}/rank")
-async def novels_rank(platform: str, rank_type: str = "", page: int = Query(default=1, ge=1)):
+async def novels_rank(
+    platform: str,
+    rank_type: str = Query(default="", max_length=32),
+    page: int = Query(default=1, ge=1),
+):
     return ok(await novels.rank(platform, rank_type=rank_type, page=page))
 
 
@@ -291,17 +365,81 @@ async def healthz():
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/readyz")
+async def readyz():
+    try:
+        await redis.ping()
+    except Exception as exc:
+        logger.error("readiness check failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content=fail(Code.UPSTREAM_ERROR, "redis unavailable"),
+        )
+    return {"status": "ok", "version": __version__}
+
+
+@lru_cache(maxsize=1)
+def _capabilities() -> dict:
+    from infra.catalog import build_catalog, load_catalog
+
+    return build_catalog(load_catalog(), None)
+
+
 @app.get("/api/v1/capabilities")
 async def capabilities():
     """公开的项目能力目录，供其他项目快速发现功能。"""
-    from infra.catalog import build_catalog, load_catalog
-
-    return ok(build_catalog(load_catalog(), None))
+    return ok(_capabilities())
 
 
 @app.exception_handler(InfraError)
 async def infra_error_handler(request: Request, exc: InfraError):
     return JSONResponse(
         status_code=exc.http_status,
-        content={"code": exc.code, "message": exc.message, "data": {}},
+        content=fail(exc.code, exc.message),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    errors = [
+        {
+            "loc": ".".join(str(part) for part in item.get("loc", ())),
+            "msg": item.get("msg", "invalid value"),
+            "type": item.get("type", "value_error"),
+        }
+        for item in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content=fail(Code.INVALID_PARAMS, "invalid request", {"errors": errors}),
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(request: Request, exc: StarletteHTTPException):
+    mapping = {
+        401: Code.UNAUTHORIZED,
+        404: Code.NOT_FOUND,
+        405: Code.METHOD_NOT_ALLOWED,
+        429: Code.RATE_LIMITED,
+    }
+    code = mapping.get(exc.status_code, Code.INVALID_PARAMS)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=fail(code, str(exc.detail)),
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_handler(request: Request, exc: Exception):
+    request_id = getattr(request.state, "request_id", "")
+    logger.error(
+        "unhandled error request_id=%s",
+        request_id,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return JSONResponse(
+        status_code=500,
+        content=fail(Code.INTERNAL_ERROR, "internal server error"),
     )
