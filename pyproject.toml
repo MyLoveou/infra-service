@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "myloveou-infra-service"
-version = "0.3.0"
+version = "0.4.0"
 description = "infra 二方服务：资源池、Redis、FastAPI 与后台补量"
 requires-python = ">=3.11"
 dependencies = [
-    "myloveou-infra-core==0.3.0",
-    "myloveou-infra-platforms==0.3.0",
-    "myloveou-infra-catalog==0.3.0",
+    "myloveou-infra-core==0.4.0",
+    "myloveou-infra-platforms==0.4.0",
+    "myloveou-infra-catalog==0.4.0",
     "fastapi>=0.111",
     "uvicorn[standard]>=0.30",
     "redis>=5.0",
