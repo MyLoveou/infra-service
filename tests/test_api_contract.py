@@ -36,3 +36,20 @@ def test_api_key_is_enforced_when_configured(monkeypatch):
     assert missing.json()["code"] == Code.UNAUTHORIZED
     assert wrong.status_code == 401
     assert accepted.status_code == 200
+
+
+def test_comics_platforms_are_listed():
+    response = TestClient(app).get("/api/v1/comics/platforms")
+
+    assert response.status_code == 200
+    payload = response.json()
+    names = [row["platform"] for row in payload["data"]]
+    assert {"mangadex", "ehentai", "nhentai", "jmcomic"} <= set(names)
+    assert all(row["actions"]["search"] for row in payload["data"])
+
+
+def test_comics_search_requires_keyword():
+    response = TestClient(app).get("/api/v1/comics/search")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == Code.INVALID_PARAMS

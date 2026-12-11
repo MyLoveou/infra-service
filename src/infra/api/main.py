@@ -32,6 +32,7 @@ from infra.core.errors import (
 )
 from infra.core.logging import get_logger
 from infra.platforms.ciweimao.api import CiweimaoAdapter
+from infra.platforms.comics import Comics
 from infra.platforms.douyin.tokens import DouyinAdapter
 from infra.platforms.fanqie.api import FanqieAdapter
 from infra.platforms.novels import Novels
@@ -51,6 +52,7 @@ qidian = QidianAdapter()
 ciweimao = CiweimaoAdapter(api_key=settings.ciweimao.api_key or None)
 pixiv = PixivAdapter()
 novels = Novels({"fanqie": fanqie, "qidian": qidian, "ciweimao": ciweimao, "pixiv": pixiv})
+comics = Comics()
 
 
 async def _replenish_worker() -> None:
@@ -104,6 +106,8 @@ async def lifespan(app: FastAPI):
         for adapter in (fanqie, douyin, qidian, ciweimao, pixiv):
             with contextlib.suppress(Exception):
                 await adapter.aclose()
+        with contextlib.suppress(Exception):
+            await comics.aclose()
         with contextlib.suppress(Exception):
             await redis.aclose()
 
@@ -351,6 +355,27 @@ async def novels_rank(
     page: int = Query(default=1, ge=1),
 ):
     return ok(await novels.rank(platform, rank_type=rank_type, page=page))
+
+
+@api.get("/comics/platforms")
+async def comics_platforms():
+    return ok(comics.platforms())
+
+
+@api.get("/comics/search")
+async def comics_search(
+    q: str = Query(min_length=1, max_length=200),
+    platform: str | None = Query(default=None, max_length=200),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+):
+    names = [item.strip() for item in platform.split(",") if item.strip()] if platform else None
+    return ok(await comics.search(q, platforms=names, page=page, page_size=page_size))
+
+
+@api.get("/comics/{platform}/comic/{comic_id}")
+async def comics_detail(platform: str, comic_id: str):
+    return ok(await comics.detail(platform, comic_id))
 
 
 @api.post("/douyin/tokens")
