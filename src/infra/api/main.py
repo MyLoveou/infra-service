@@ -28,6 +28,7 @@ from infra.core.errors import (
     InfraError,
     InvalidParamsError,
     PoolExhaustedError,
+    UpstreamError,
     fail,
     ok,
 )
@@ -54,7 +55,7 @@ ciweimao = CiweimaoAdapter(api_key=settings.ciweimao.api_key or None)
 pixiv = PixivAdapter()
 novels = Novels({"fanqie": fanqie, "qidian": qidian, "ciweimao": ciweimao, "pixiv": pixiv})
 comics = Comics()
-cover_cache = CoverCache.from_settings(settings.covers)
+cover_cache = CoverCache.from_settings(getattr(settings, "covers", None))
 
 
 async def _replenish_worker() -> None:
@@ -382,8 +383,11 @@ async def comics_detail(platform: str, comic_id: str):
 
 @api.get("/comics/{platform}/comic/{comic_id}/cover")
 async def comics_cover(platform: str, comic_id: str):
+    fetch = getattr(comics, "cover", None)
+    if fetch is None:
+        raise UpstreamError("当前 infra-platforms 版本不支持封面接口，请升级依赖")
     data, media_type, cached = await cover_cache.get(
-        platform, comic_id, lambda: comics.cover(platform, comic_id)
+        platform, comic_id, lambda: fetch(platform, comic_id)
     )
     return Response(
         content=data,

@@ -13,8 +13,8 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
-from infra.core.config import CoverCacheConfig
 from infra.core.errors import UpstreamError
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -34,6 +34,16 @@ def _safe(value: str) -> str:
     return cleaned or "_"
 
 
+def _defaults() -> Any:
+    class _Defaults:
+        dir = os.environ.get("INFRA_COVER_CACHE_DIR", ".cache/covers")
+        ttl_hours = 168
+        max_bytes = 5_000_000
+        enabled = True
+
+    return _Defaults()
+
+
 class CoverCache:
     """按 platform+id 缓存封面字节；写盘走临时文件再替换，避免半截文件。"""
 
@@ -51,12 +61,15 @@ class CoverCache:
         self.enabled = bool(enabled)
 
     @classmethod
-    def from_settings(cls, config: CoverCacheConfig) -> CoverCache:
+    def from_settings(cls, config: Any | None = None) -> CoverCache:
+        """兼容已发布的旧版 infra-core：没有 `covers` 配置时用默认值 + 环境变量。"""
+        if config is None:
+            config = _defaults()
         return cls(
-            config.dir,
-            ttl_hours=config.ttl_hours,
-            max_bytes=config.max_bytes,
-            enabled=config.enabled,
+            getattr(config, "dir", ".cache/covers"),
+            ttl_hours=getattr(config, "ttl_hours", 168),
+            max_bytes=getattr(config, "max_bytes", 5_000_000),
+            enabled=getattr(config, "enabled", True),
         )
 
     def path(self, platform: str, comic_id: str) -> Path:

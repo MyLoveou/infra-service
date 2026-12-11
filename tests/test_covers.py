@@ -94,3 +94,24 @@ def test_route_serves_cached_cover(tmp_path, monkeypatch):
     assert second.headers["x-cover-cache"] == "hit"
     assert first.content == second.content == JPEG
     assert calls["n"] == 1
+
+
+def test_from_settings_without_config_uses_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("INFRA_COVER_CACHE_DIR", str(tmp_path / "env-covers"))
+    cache = CoverCache.from_settings(None)
+
+    assert cache.root == tmp_path / "env-covers"
+    assert cache.ttl_seconds == 168 * 3600
+    assert cache.max_bytes == 5_000_000
+    assert cache.enabled is True
+
+
+def test_route_reports_missing_contract(tmp_path, monkeypatch):
+    """已发布的旧版 infra-platforms 没有 cover()，要给 502 而不是 500。"""
+    monkeypatch.setattr(main, "cover_cache", CoverCache(tmp_path))
+    monkeypatch.delattr(main.comics, "cover", raising=False)
+
+    response = TestClient(main.app).get("/api/v1/comics/jmcomic/comic/1/cover")
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 10005
