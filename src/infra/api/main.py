@@ -9,10 +9,11 @@ from functools import lru_cache
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from infra import __version__
+from infra.api.covers import CoverCache
 from infra.api.deps import settings, verify_api_key
 from infra.api.middleware import BodySizeLimitMiddleware, RateLimitMiddleware, RequestIdMiddleware
 from infra.api.schemas import (
@@ -53,6 +54,7 @@ ciweimao = CiweimaoAdapter(api_key=settings.ciweimao.api_key or None)
 pixiv = PixivAdapter()
 novels = Novels({"fanqie": fanqie, "qidian": qidian, "ciweimao": ciweimao, "pixiv": pixiv})
 comics = Comics()
+cover_cache = CoverCache.from_settings(settings.covers)
 
 
 async def _replenish_worker() -> None:
@@ -376,6 +378,18 @@ async def comics_search(
 @api.get("/comics/{platform}/comic/{comic_id}")
 async def comics_detail(platform: str, comic_id: str):
     return ok(await comics.detail(platform, comic_id))
+
+
+@api.get("/comics/{platform}/comic/{comic_id}/cover")
+async def comics_cover(platform: str, comic_id: str):
+    data, media_type, cached = await cover_cache.get(
+        platform, comic_id, lambda: comics.cover(platform, comic_id)
+    )
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"X-Cover-Cache": "hit" if cached else "miss"},
+    )
 
 
 @api.post("/douyin/tokens")
