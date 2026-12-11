@@ -106,10 +106,14 @@ def test_from_settings_without_config_uses_defaults(tmp_path, monkeypatch):
     assert cache.enabled is True
 
 
+class _NoCover:
+    """模拟旧版门面：只有 search/detail，没有 cover()。"""
+
+
 def test_route_reports_missing_contract(tmp_path, monkeypatch):
     """已发布的旧版 infra-platforms 没有 cover()，要给 502 而不是 500。"""
     monkeypatch.setattr(main, "cover_cache", CoverCache(tmp_path))
-    monkeypatch.delattr(main.comics, "cover", raising=False)
+    monkeypatch.setattr(main, "comics", _NoCover())
 
     response = TestClient(main.app).get("/api/v1/comics/jmcomic/comic/1/cover")
 
